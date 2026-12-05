@@ -3,7 +3,7 @@ package com.automind.offlineai.engine
 /** JNI bridge to llama.cpp. Inference stays on-device; no network API is called here. */
 object NativeLlama {
     init {
-        System.loadLibrary("automind_llama")
+        System.loadLibrary("llama-jni")
     }
 
     external fun nativeLoadModel(path: String, contextSize: Int, threads: Int): Boolean

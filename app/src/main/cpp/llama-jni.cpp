@@ -156,3 +156,8 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
     llama_sampler_free(smpl);
     env->CallVoidMethod(callback, mid_on_complete);
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_automind_offlineai_engine_NativeLlama_nativeIsModelLoaded(JNIEnv* env, jobject thiz) {
+    return (g_ctx != nullptr && g_model != nullptr) ? JNI_TRUE : JNI_FALSE;
+}
