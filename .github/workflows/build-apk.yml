@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir -p app/src/main/cpp
           if [ ! -d "app/src/main/cpp/llama.cpp" ]; then
-            git clone --depth 1 --branch b4260 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
+            git clone --depth 1 --branch b4510 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
           fi
 
       - name: Set up Gradle
@@ -39,7 +39,7 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build debug APK
-        run: gradle assembleDebug --stacktrace --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

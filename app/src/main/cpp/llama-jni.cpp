@@ -2,7 +2,6 @@
 #include <string>
 #include <vector>
 #include <atomic>
-#include <thread>
 #include <android/log.h>
 #include "llama.h"
 
@@ -90,11 +89,14 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
         return;
     }
 
+    // Reset KV cache before evaluation
+    struct llama_context* context = g_ctx;
+    llama_kv_cache_clear(context);
+
     const char* prompt_str = env->GetStringUTFChars(jprompt, nullptr);
     std::string prompt(prompt_str);
     env->ReleaseStringUTFChars(jprompt, prompt_str);
 
-    // Apply template or raw fallback
     std::vector<llama_token> tokens(prompt.length() + 128);
     int n_tokens = llama_tokenize(g_model, prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
     if (n_tokens < 0) {
