@@ -23,7 +23,7 @@ android {
             cmake {
                 cppFlags += listOf("-std=c++17", "-fexceptions", "-frtti")
                 arguments += listOf(
-                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_STL=c++_shared", "-DCMAKE_C_FLAGS=-w", "-DCMAKE_CXX_FLAGS=-w", "-DLLAMA_FATAL_WARNINGS=OFF",
                     "-DANDROID_PLATFORM=android-26",
                     "-DGGML_NATIVE=OFF",
                     "-DGGML_OPENMP=OFF",
