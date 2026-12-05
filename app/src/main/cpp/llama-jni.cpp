@@ -75,9 +75,15 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeStopGeneration(JNIEnv* env,
     g_stop_requested.store(true);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_automind_offlineai_engine_NativeLlama_nativeIsModelLoaded(JNIEnv* env, jobject thiz) {
+    return (g_ctx != nullptr && g_model != nullptr) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
-    JNIEnv* env, jobject thiz, jstring jprompt, jint max_tokens,
+    JNIEnv* env, jobject thiz,
+    jobjectArray roles, jobjectArray contents,
     jfloat temperature, jfloat top_p, jobject callback) {
 
     g_stop_requested.store(false);
@@ -93,14 +99,28 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
         return;
     }
 
+    // Build chat prompt from roles and contents
+    jsize count = env->GetArrayLength(roles);
+    std::string prompt = "";
+    for (int i = 0; i < count; i++) {
+        jstring r = (jstring)env->GetObjectArrayElement(roles, i);
+        jstring c = (jstring)env->GetObjectArrayElement(contents, i);
+        const char* r_str = env->GetStringUTFChars(r, nullptr);
+        const char* c_str = env->GetStringUTFChars(c, nullptr);
+        
+        prompt += "<|" + std::string(r_str) + "|>\n" + std::string(c_str) + "\n";
+        
+        env->ReleaseStringUTFChars(r, r_str);
+        env->ReleaseStringUTFChars(c, c_str);
+        env->DeleteLocalRef(r);
+        env->DeleteLocalRef(c);
+    }
+    prompt += "<|assistant|>\n";
+
     struct llama_context* context = g_ctx;
     llama_kv_cache_clear(context);
 
     const struct llama_vocab* vocab = llama_model_get_vocab(g_model);
-
-    const char* prompt_str = env->GetStringUTFChars(jprompt, nullptr);
-    std::string prompt(prompt_str);
-    env->ReleaseStringUTFChars(jprompt, prompt_str);
 
     std::vector<llama_token> tokens(prompt.length() + 128);
     int n_tokens = llama_tokenize(vocab, prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
@@ -129,7 +149,7 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     int tokens_generated = 0;
-    const int limit = (max_tokens > 0) ? max_tokens : 512;
+    const int limit = 512;
 
     while (tokens_generated < limit && !g_stop_requested.load()) {
         llama_token new_token = llama_sampler_sample(smpl, g_ctx, -1);
@@ -155,9 +175,4 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
 
     llama_sampler_free(smpl);
     env->CallVoidMethod(callback, mid_on_complete);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_automind_offlineai_engine_NativeLlama_nativeIsModelLoaded(JNIEnv* env, jobject thiz) {
-    return (g_ctx != nullptr && g_model != nullptr) ? JNI_TRUE : JNI_FALSE;
 }
