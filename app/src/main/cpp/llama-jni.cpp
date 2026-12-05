@@ -98,10 +98,10 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
     env->ReleaseStringUTFChars(jprompt, prompt_str);
 
     std::vector<llama_token> tokens(prompt.length() + 128);
-    int n_tokens = llama_tokenize(g_model, prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
+    int n_tokens = llama_tokenize(llama_model_get_vocab(g_model), prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
     if (n_tokens < 0) {
         tokens.resize(-n_tokens);
-        n_tokens = llama_tokenize(g_model, prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
+        n_tokens = llama_tokenize(llama_model_get_vocab(g_model), prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
     }
     tokens.resize(n_tokens);
 
@@ -128,12 +128,12 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
 
     while (tokens_generated < limit && !g_stop_requested.load()) {
         llama_token new_token = llama_sampler_sample(smpl, g_ctx, -1);
-        if (llama_token_is_eog(g_model, new_token)) {
+        if (llama_vocab_is_eog(llama_model_get_vocab(g_model), new_token)) {
             break;
         }
 
         char piece_buf[128];
-        int n_chars = llama_token_to_piece(g_model, new_token, piece_buf, sizeof(piece_buf), 0, true);
+        int n_chars = llama_token_to_piece(llama_model_get_vocab(g_model), new_token, piece_buf, sizeof(piece_buf), 0, true);
         if (n_chars > 0) {
             std::string piece(piece_buf, n_chars);
             jstring jpiece = env->NewStringUTF(piece.c_str());

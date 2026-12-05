@@ -1,354 +1,183 @@
 package com.automind.offlineai.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.automind.offlineai.AutoMindViewModel
+import com.automind.offlineai.AutoMindUiState
+import com.automind.offlineai.data.ChatMessage
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-val onDeleteSession: (String) -> Unit = {}
-val onRegenerate: () -> Unit = {}
-
-@Composable
 fun ChatScreen(
-    viewModel: AutoMindViewModel,
+    state: com.automind.offlineai.AutoMindUiState,
     onOpenModels: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onNewChat: () -> Unit,
+    onSelectSession: (String) -> Unit,
+    onDeleteSession: (String) -> Unit,
+    onRegenerate: () -> Unit,
+    onSend: (String) -> Unit,
+    onStop: () -> Unit = {}
 ) {
-    val state by viewModel.uiState.collectAsState()
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    var input by remember { mutableStateOf("") }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val listState = rememberLazyListState()
-
-    var inputText by remember { mutableStateOf("") }
-
-    LaunchedEffect(state.activeSession?.messages?.size, state.streamingMessage) {
-        val count = (state.activeSession?.messages?.size ?: 0) + (if (state.streamingMessage.isNotEmpty()) 1 else 0)
-        if (count > 0) {
-            listState.animateScrollToItem(count - 1)
-        }
-    }
-
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = Color(0xFF171717),
-                modifier = Modifier.width(300.dp)
-            ) {
+    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.content?.length) { if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.lastIndex) }
+    ModalNavigationDrawer(drawerState = drawer, drawerContent = {
+        ModalDrawerSheet(drawerContainerColor = Color(0xFF171717), modifier = Modifier.width(310.dp)) {
+            Column(Modifier.fillMaxSize().padding(14.dp)) {
+                Text("AutoMind", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Offline AI · chats stay on this phone", style = MaterialTheme.typography.bodySmall, color = Color(0xFFB4B4B4))
                 Spacer(Modifier.height(18.dp))
-                OutlinedButton(
-                    onClick = {
-                        viewModel.createNewSession()
-                        scope.launch { drawerState.close() }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text("+ New chat", color = Color(0xFFECECEC))
-                }
-
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        onOpenModels()
-                        scope.launch { drawerState.close() }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(
-                        "Models · ${state.activeModel?.name ?: "Select model"}",
-                        color = Color(0xFFECECEC),
-                        maxLines = 1
-                    )
-                }
-
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    "Your chats",
-                    color = Color(0xFFB4B4B4),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
+                OutlinedButton(onClick = { onOpenModels(); scope.launch { drawer.close() } }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text("▦  Models · ${state.activeModel?.name ?: "Select model"}") }
+                Spacer(Modifier.height(20.dp))
+                Text("Your chats", color = Color(0xFFB4B4B4), style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.height(8.dp))
-
-                LazyColumn(modifier = Modifier.weight(1f)) {
-                    items(state.sessions) { session ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 2.dp)
-                                .background(
-                                    if (session.id == state.selectedSessionId) Color(0xFF2F2F2F) else Color.Transparent,
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .clickable {
-                                    viewModel.selectSession(session.id)
-                                    scope.launch { drawerState.close() }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = session.title.ifBlank { "New chat" },
-                                color = Color.White,
-                                maxLines = 1,
-                                modifier = Modifier.weight(1f),
-                                fontSize = 14.sp
+                state.sessions.forEach { session ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NavigationDrawerItem(
+                            label = { Text(session.title.ifBlank { "New chat" }, maxLines = 1) },
+                            selected = session.id == state.selectedSessionId,
+                            onClick = { onSelectSession(session.id); scope.launch { drawer.close() } },
+                            modifier = Modifier.weight(1f).padding(vertical = 2.dp),
+                            colors = NavigationDrawerItemDefaults.colors(
+                                unselectedContainerColor = Color.Transparent,
+                                selectedContainerColor = Color(0xFF2F2F2F),
+                                unselectedTextColor = Color(0xFFECECEC),
+                                selectedTextColor = Color.White
                             )
-                            IconButton(
-                                onClick = { viewModel.deleteSession(session.id) },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Delete,
-                                    contentDescription = "Delete",
-                                    tint = Color(0xFF8E8E93),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                        )
+                        IconButton(
+                            onClick = { onDeleteSession(session.id) },
+                            enabled = !(state.isGenerating && session.id == state.selectedSessionId)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete chat", tint = Color(0xFFB4B4B4))
                         }
                     }
                 }
+                Spacer(Modifier.weight(1f))
+                HorizontalDivider(color = Color(0xFF3A3A3A))
+                TextButton(onClick = { onOpenSettings(); scope.launch { drawer.close() } }, modifier = Modifier.fillMaxWidth()) { Text("⚙  Settings", color = Color(0xFFECECEC)) }
+                Text("Local inference  ·  No cloud chat", style = MaterialTheme.typography.labelSmall, color = Color(0xFFB4B4B4))
+            }
+        }
+    }) {
+        Scaffold(containerColor = Color(0xFF212121), contentWindowInsets = WindowInsets.navigationBars, topBar = {
+            TopAppBar(title = {
+                Surface(color = Color(0xFF2F2F2F), shape = RoundedCornerShape(20.dp), onClick = onOpenModels) {
+                    Row(Modifier.padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text(state.activeModel?.name ?: "Select Model", maxLines = 1, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium); Text("  ▾", color = Color(0xFFB4B4B4)) }
+                }
+            }, navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Open sidebar", tint = Color(0xFFECECEC)) } }, actions = { IconButton(onClick = onNewChat, enabled = !state.isGenerating) { Icon(Icons.Default.Add, "New chat", tint = Color(0xFFECECEC)) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF212121)))
+        }, bottomBar = {
+            Column(Modifier.fillMaxWidth().background(Color(0xFF212121)).imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF10A37F))); Spacer(Modifier.width(7.dp)); Text(if (state.isGenerating) "${String.format(Locale.getDefault(), "%.1f", state.tokensPerSecond)} tokens/s" else state.statusMessage, color = Color(0xFFB4B4B4), style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF2F2F2F)).padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.Bottom) {
+                    IconButton(onClick = onOpenModels, modifier = Modifier.size(42.dp)) { Icon(Icons.Default.Add, "Import or manage models", tint = Color(0xFFB4B4B4)) }
+                    BasicTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 42.dp).padding(horizontal = 8.dp, vertical = 11.dp), textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFFECECEC)), cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF10A37F)), decorationBox = { inner -> Box { if (input.isEmpty()) Text("Message AutoMind...", color = Color(0xFFB4B4B4)); inner() } })
+                    if (state.isGenerating) { IconButton(onClick = onStop, modifier = Modifier.size(42.dp).clip(CircleShape).background(Color.White)) { Icon(Icons.Default.Stop, "Stop generation", tint = Color.Black) } } else { IconButton(onClick = { val text = input.trim(); if (text.isNotEmpty()) { input = ""; onSend(text) } }, enabled = input.isNotBlank() && state.activeModel != null, modifier = Modifier.size(42.dp).clip(CircleShape).background(if (input.isNotBlank() && state.activeModel != null) Color.White else Color(0xFF777777))) { Icon(Icons.Default.Send, "Send", tint = Color.Black) } }
+                }
+                Text("AutoMind can make mistakes. Verify important information.", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Color(0xFF777777), style = MaterialTheme.typography.labelSmall)
+            }
+        }) { padding ->
+            if (state.messages.isEmpty()) WelcomeContent(Modifier.fillMaxSize().padding(padding), onOpenModels, onSend) else LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(20.dp), contentPadding = PaddingValues(top = 14.dp, bottom = 14.dp)) {
+                items(state.messages, key = { it.id }) { message ->
+                    val lastAssistant = message.role == "assistant" && message.id == state.messages.lastOrNull { it.role == "assistant" }?.id
+                    MessageBubble(message, showRegenerate = lastAssistant && !state.isGenerating, onRegenerate = onRegenerate)
+                }
+                if (state.isGenerating && state.messages.lastOrNull()?.content.isNullOrBlank()) item { Text("Thinking…", color = Color(0xFFB4B4B4)) }
+            }
+        }
+    }
+}
 
-                Divider(color = Color(0xFF2F2F2F))
-                TextButton(
-                    onClick = {
-                        onOpenSettings()
-                        scope.launch { drawerState.close() }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
-                ) {
-                    Text("⚙ Settings & Hardware", color = Color(0xFFB4B4B4))
+@Composable
+private fun WelcomeContent(modifier: Modifier, onOpenModels: () -> Unit, onQuickPrompt: (String) -> Unit) {
+    Column(modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(color = Color(0xFF2F2F2F), shape = CircleShape) { Text("✳", modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp), color = Color(0xFFECECEC), style = MaterialTheme.typography.headlineLarge) }
+        Spacer(Modifier.height(18.dp)); Text("What can I help with?", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, color = Color(0xFFECECEC))
+        Spacer(Modifier.height(10.dp)); TextButton(onClick = onOpenModels) { Text("Choose an offline model", color = Color(0xFF10A37F)) }
+        Spacer(Modifier.height(20.dp))
+        val prompts = listOf("Hindi Leave Application" to "Hindi mein 2 din ki chhutti ke liye professional leave application likhiye.", "Official Memo" to "Draft a concise official memo with subject, purpose and action required.", "Summarize Notes" to "Summarize these notes into key points, decisions and action items. Ask me to paste the notes.", "Office Math / Excel" to "Help me solve an office accounting or Excel calculation step by step.")
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) { prompts.chunked(2).forEach { pair -> Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) { pair.forEach { (label, prompt) -> Surface(onClick = { onQuickPrompt(prompt) }, color = Color(0xFF2F2F2F), shape = RoundedCornerShape(22.dp), modifier = Modifier.weight(1f)) { Text(label, modifier = Modifier.padding(horizontal = 12.dp, vertical = 13.dp), color = Color(0xFFECECEC), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) } } } } }
+    }
+}
+
+@Composable
+private fun MessageBubble(message: ChatMessage, showRegenerate: Boolean, onRegenerate: () -> Unit) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val user = message.role == "user"
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
+        if (user) Surface(color = Color(0xFF2F2F2F), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth(0.88f)) { Text(message.content, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge) }
+        else {
+            AssistantMarkdown(message.content)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { clipboard.setText(AnnotatedString(message.content)) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.ContentCopy, "Copy response", tint = Color(0xFFB4B4B4), modifier = Modifier.size(17.dp)) }
+                Text("Copy", color = Color(0xFFB4B4B4), style = MaterialTheme.typography.labelSmall)
+                if (showRegenerate) {
+                    Spacer(Modifier.width(8.dp))
+                    IconButton(onClick = onRegenerate, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.Refresh, "Regenerate response", tint = Color(0xFFB4B4B4), modifier = Modifier.size(17.dp)) }
+                    Text("Regenerate", color = Color(0xFFB4B4B4), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
-    ) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color(0xFF2F2F2F),
-                            modifier = Modifier.clickable { onOpenModels() }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(
-                                            if (state.activeModel != null) Color(0xFF10A37F) else Color(0xFFE57373),
-                                            CircleShape
-                                        )
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = state.activeModel?.name ?: "Select Model ▾",
-                                    color = Color(0xFFECECEC),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Color(0xFFECECEC))
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { viewModel.createNewSession() }) {
-                            Icon(Icons.Default.Add, contentDescription = "New", tint = Color(0xFFECECEC))
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF212121))
-                )
-            },
-            containerColor = Color(0xFF212121)
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            ) {
-                val currentMessages = state.activeSession?.messages ?: emptyList()
+    }
+}
 
-                if (currentMessages.isEmpty() && state.streamingMessage.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("AutoMind Offline AI", color = Color(0xFFECECEC), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Text("100% On-Device · Zero Internet Needed", color = Color(0xFFB4B4B4), fontSize = 14.sp)
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        items(currentMessages) { msg ->
-                            if (msg.isUser) {
-                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                    Surface(
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = Color(0xFF2F2F2F),
-                                        modifier = Modifier.widthIn(max = 300.dp)
-                                    ) {
-                                        Text(
-                                            text = msg.content,
-                                            color = Color(0xFFECECEC),
-                                            modifier = Modifier.padding(14.dp),
-                                            fontSize = 15.sp
-                                        )
-                                    }
-                                }
-                            } else {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = msg.content,
-                                        color = Color(0xFFECECEC),
-                                        fontSize = 15.sp,
-                                        lineHeight = 22.sp
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "Copy",
-                                            color = Color(0xFF8E8E93),
-                                            fontSize = 12.sp,
-                                            modifier = Modifier
-                                                .clickable {
-                                                    clipboardManager.setText(AnnotatedString(msg.content))
-                                                    Toast.makeText(context, "Copied!", Toast.LENGTH_SHORT).show()
-                                                }
-                                                .padding(4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (state.streamingMessage.isNotEmpty()) {
-                            item {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = state.streamingMessage,
-                                        color = Color(0xFFECECEC),
-                                        fontSize = 15.sp,
-                                        lineHeight = 22.sp
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text("Generating...", color = Color(0xFF10A37F), fontSize = 12.sp)
-                                }
-                            }
-                        }
+@Composable
+private fun AssistantMarkdown(content: String) {
+    val segments = content.split("```")
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        segments.forEachIndexed { index, segment ->
+            if (segment.isBlank()) return@forEachIndexed
+            if (index % 2 == 1) {
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                val code = segment.substringAfter('\n', segment).trimEnd()
+                Surface(color = Color(0xFF0D0D0D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("Copy code", color = Color(0xFFB4B4B4)) } }
+                        Text(code, color = Color(0xFFECECEC), style = MaterialTheme.typography.bodySmall)
                     }
                 }
-
-                // Input Bar (ChatGPT Capsule)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
-                        .background(Color(0xFF2F2F2F), RoundedCornerShape(28.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text("Message AutoMind...", color = Color(0xFF8E8E93), fontSize = 15.sp) },
-                        modifier = Modifier.weight(1f),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            focusedTextColor = Color(0xFFECECEC),
-                            unfocusedTextColor = Color(0xFFECECEC),
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent
-                        ),
-                        maxLines = 4
-                    )
-
-                    if (state.isGenerating) {
-                        IconButton(
-                            onClick = { viewModel.stopGeneration() },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .background(Color.White, CircleShape)
-                        ) {
-                            Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.Black, modifier = Modifier.size(20.dp))
-                        }
-                    } else {
-                        IconButton(
-                            onClick = {
-                                if (inputText.isNotBlank()) {
-                                    val prompt = inputText.trim()
-                                    inputText = ""
-                                    viewModel.sendMessage(prompt)
-                                }
-                            },
-                            enabled = inputText.isNotBlank(),
-                            modifier = Modifier
-                                .size(36.dp)
-                                .background(if (inputText.isNotBlank()) Color.White else Color(0xFF424242), CircleShape)
-                        ) {
-                            Icon(
-                                Icons.Default.Send,
-                                contentDescription = "Send",
-                                tint = if (inputText.isNotBlank()) Color.Black else Color(0xFF8E8E93),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+            } else {
+                segment.lines().forEach { line ->
+                    val trimmed = line.trimStart()
+                    when {
+                        trimmed.startsWith("### ") -> Text(trimmed.removePrefix("### "), color = Color(0xFFECECEC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        trimmed.startsWith("## ") -> Text(trimmed.removePrefix("## "), color = Color(0xFFECECEC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                        trimmed.startsWith("# ") -> Text(trimmed.removePrefix("# "), color = Color(0xFFECECEC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+                        trimmed.startsWith("- ") || trimmed.startsWith("* ") -> Text("•  ${trimmed.drop(2)}", color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
+                        trimmed.matches(Regex("\\d+\\. .*")) -> Text(trimmed, color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
+                        trimmed.isNotBlank() -> Text(trimmed.replace("**", ""), color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
