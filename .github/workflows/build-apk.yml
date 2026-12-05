@@ -20,10 +20,11 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Accept Android SDK Licenses & Install NDK
+      - name: Accept Android SDK Licenses & Setup NDK
         run: |
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "ndk;26.1.10909125" "cmake;3.22.1"
+          sdkmanager "ndk;26.1.10909125" "cmake;3.22.1" > /dev/null 2>&1 || true
 
       - name: Clone pinned llama.cpp release
         run: |
