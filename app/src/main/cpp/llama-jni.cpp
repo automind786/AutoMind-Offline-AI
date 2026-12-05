@@ -26,7 +26,7 @@ static void cleanup_engine() {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_automind_offlineai_engine_NativeLlama_nativeLoadModel(
-    JNIEnv* env, jobject thiz, jstring jpath, jint n_threads, jint n_ctx) {
+    JNIEnv* env, jobject thiz, jstring jpath, jint n_ctx, jint n_threads) {
 
     cleanup_engine();
     llama_backend_init();
@@ -64,6 +64,13 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_automind_offlineai_engine_NativeLlama_nativeUnloadModel(JNIEnv* env, jobject thiz) {
     LOGI("Unloading model...");
     cleanup_engine();
+}
+
+extern "C" JNIEXPORT void JNICALL
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_automind_offlineai_engine_NativeLlama_nativeCancelGeneration(JNIEnv* env, jobject thiz) {
+    g_stop_requested.store(true);
 }
 
 extern "C" JNIEXPORT void JNICALL

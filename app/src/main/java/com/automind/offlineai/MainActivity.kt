@@ -3,6 +3,7 @@ package com.automind.offlineai
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +28,15 @@ class MainActivity : ComponentActivity() {
                 var showModels by remember { mutableStateOf(false) }
                 var showSettings by remember { mutableStateOf(false) }
 
+                            BackHandler(enabled = showModels || showSettings) {
                 if (showModels) {
+                    showModels = false
+                } else if (showSettings) {
+                    showSettings = false
+                }
+            }
+
+            if (showModels) {
                     ModelManagerScreen(
                         state = state,
                         onBack = { showModels = false },
