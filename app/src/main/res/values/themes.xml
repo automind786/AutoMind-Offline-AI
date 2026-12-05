@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.AutoMindOfflineAI" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/automind_accent</item>
+        <item name="android:statusBarColor">@color/automind_background</item>
+        <item name="android:navigationBarColor">@color/automind_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">@color/automind_background</item>
+    </style>
+</resources>

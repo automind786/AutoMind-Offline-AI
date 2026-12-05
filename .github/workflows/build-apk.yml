@@ -1,0 +1,87 @@
+name: Build AutoMind Offline AI APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_NDK_VERSION: "26.1.10909125"
+  ANDROID_CMAKE_VERSION: "3.22.1"
+
+jobs:
+  android-debug:
+    name: Android ARM64 debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Run project static verification
+        run: python3 scripts/verify_project.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK, NDK and CMake
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}" "cmake;${ANDROID_CMAKE_VERSION}"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Clone pinned llama.cpp release
+        run: git clone --depth 1 --branch b4510 --recurse-submodules --shallow-submodules https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
+
+      - name: Verify pinned llama.cpp API contract
+        shell: bash
+        run: |
+          test -f app/src/main/cpp/llama.cpp/include/llama.h
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import re
+          header = Path("app/src/main/cpp/llama.cpp/include/llama.h").read_text()
+          required = {
+              "llama_batch_get_one": r"llama_batch_get_one\s*\(\s*llama_token\s*\*\s*\w+\s*,\s*int32_t\s+\w+\s*\)",
+              "llama_model_get_vocab": r"llama_model_get_vocab\s*\(\s*const\s+struct\s+llama_model\s*\*\s*\w+\s*\)",
+              "llama_tokenize": r"llama_tokenize\s*\(\s*const\s+struct\s+llama_vocab\s*\*",
+              "llama_sampler_chain_init": r"llama_sampler_chain_init\s*\(\s*struct\s+llama_sampler_chain_params\s+\w+\s*\)",
+              "llama_chat_apply_template": r"llama_chat_apply_template\s*\(\s*const\s+char\s*\*",
+              "llama_model_chat_template": r"llama_model_chat_template\s*\(\s*const\s+struct\s+llama_model\s*\*\s*\w+\s*\)"
+          }
+          for name, pattern in required.items():
+              if not re.search(pattern, header, re.S):
+                  raise SystemExit(f"Pinned llama.cpp API signature mismatch: {name}")
+          print("Pinned llama.cpp C API signatures verified")
+          PYCODE
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload downloadable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoMind-Offline-AI-v2-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

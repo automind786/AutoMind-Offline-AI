@@ -1,0 +1,11 @@
+{
+  "name": "AutoMind-Offline-AI-v2-audited",
+  "package": "com.automind.offlineai",
+  "gradle": "8.7",
+  "android_gradle_plugin": "8.6.1",
+  "llama_cpp_tag": "b4510",
+  "abis": [
+    "arm64-v8a"
+  ],
+  "verification": "XML/YAML parsing, source consistency checks, GGUF magic validation, and pinned llama.cpp header signature checks added. Full Android SDK/NDK build and device inference remain to be verified in GitHub Actions and on hardware."
+}
