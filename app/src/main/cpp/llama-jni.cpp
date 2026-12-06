@@ -99,7 +99,6 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
         return;
     }
 
-    // Build chat prompt with clean newlines
     jsize count = env->GetArrayLength(roles);
     std::string prompt = "";
     for (int i = 0; i < count; i++) {
@@ -117,25 +116,14 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
     }
     prompt += "<|assistant|>\n";
 
-    // Clean unescaped newlines for proper tokenizer handling
-    std::string clean_prompt = "";
-    for (size_t i = 0; i < prompt.length(); i++) {
-        if (prompt[i] == '\\' && i + 1 < prompt.length() && prompt[i+1] == 'n\) {
-            clean_prompt += '\n\;
-            i++;
-        } else {
-            clean_prompt += prompt[i];
-        }
-    }
-
     llama_kv_cache_clear(g_ctx);
     const struct llama_vocab* vocab = llama_model_get_vocab(g_model);
 
-    std::vector<llama_token> tokens(clean_prompt.length() + 128);
-    int n_tokens = llama_tokenize(vocab, clean_prompt.c_str(), clean_prompt.length(), tokens.data(), tokens.size(), true, true);
+    std::vector<llama_token> tokens(prompt.length() + 128);
+    int n_tokens = llama_tokenize(vocab, prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
     if (n_tokens < 0) {
         tokens.resize(-n_tokens);
-        n_tokens = llama_tokenize(vocab, clean_prompt.c_str(), clean_prompt.length(), tokens.data(), tokens.size(), true, true);
+        n_tokens = llama_tokenize(vocab, prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
     }
     tokens.resize(n_tokens);
 
