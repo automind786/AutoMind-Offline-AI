@@ -99,7 +99,7 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
         return;
     }
 
-    // Build chat prompt from roles and contents
+    // Build chat prompt with clean newlines
     jsize count = env->GetArrayLength(roles);
     std::string prompt = "";
     for (int i = 0; i < count; i++) {
@@ -107,9 +107,9 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
         jstring c = (jstring)env->GetObjectArrayElement(contents, i);
         const char* r_str = env->GetStringUTFChars(r, nullptr);
         const char* c_str = env->GetStringUTFChars(c, nullptr);
-        
+
         prompt += "<|" + std::string(r_str) + "|>\n" + std::string(c_str) + "\n";
-        
+
         env->ReleaseStringUTFChars(r, r_str);
         env->ReleaseStringUTFChars(c, c_str);
         env->DeleteLocalRef(r);
@@ -117,16 +117,25 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
     }
     prompt += "<|assistant|>\n";
 
-    struct llama_context* context = g_ctx;
-    llama_kv_cache_clear(context);
+    // Clean unescaped newlines for proper tokenizer handling
+    std::string clean_prompt = "";
+    for (size_t i = 0; i < prompt.length(); i++) {
+        if (prompt[i] == '\\' && i + 1 < prompt.length() && prompt[i+1] == 'n\) {
+            clean_prompt += '\n\;
+            i++;
+        } else {
+            clean_prompt += prompt[i];
+        }
+    }
 
+    llama_kv_cache_clear(g_ctx);
     const struct llama_vocab* vocab = llama_model_get_vocab(g_model);
 
-    std::vector<llama_token> tokens(prompt.length() + 128);
-    int n_tokens = llama_tokenize(vocab, prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
+    std::vector<llama_token> tokens(clean_prompt.length() + 128);
+    int n_tokens = llama_tokenize(vocab, clean_prompt.c_str(), clean_prompt.length(), tokens.data(), tokens.size(), true, true);
     if (n_tokens < 0) {
         tokens.resize(-n_tokens);
-        n_tokens = llama_tokenize(vocab, prompt.c_str(), prompt.length(), tokens.data(), tokens.size(), true, true);
+        n_tokens = llama_tokenize(vocab, clean_prompt.c_str(), clean_prompt.length(), tokens.data(), tokens.size(), true, true);
     }
     tokens.resize(n_tokens);
 
@@ -144,8 +153,8 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
     }
 
     struct llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature > 0 ? temperature : 0.7f));
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p > 0 ? top_p : 0.9f, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(temperature > 0.05f ? temperature : 0.7f));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(top_p > 0.05f ? top_p : 0.9f, 1));
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     int tokens_generated = 0;
@@ -153,6 +162,8 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
 
     while (tokens_generated < limit && !g_stop_requested.load()) {
         llama_token new_token = llama_sampler_sample(smpl, g_ctx, -1);
+        llama_sampler_accept(smpl, new_token);
+
         if (llama_vocab_is_eog(vocab, new_token)) {
             break;
         }
