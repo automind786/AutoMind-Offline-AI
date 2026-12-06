@@ -32,10 +32,13 @@ static void llama_log_to_android(enum ggml_log_level level, const char* text, vo
     if (level >= GGML_LOG_LEVEL_ERROR) __android_log_print(ANDROID_LOG_ERROR, "llama", "%s", text);
 }
 
+static void kv_clear() { if (g_ctx) llama_memory_clear(llama_get_memory(g_ctx), true); }
+static bool kv_seq_rm(int from_pos) { return llama_memory_seq_rm(llama_get_memory(g_ctx), 0, (llama_pos)from_pos, -1); }
+
 static void cleanup_engine() {
     g_cached.clear();
     if (g_ctx)   { llama_free(g_ctx); g_ctx = nullptr; }
-    if (g_model) { llama_free_model(g_model); g_model = nullptr; }
+    if (g_model) { llama_model_free(g_model); g_model = nullptr; }
 }
 
 // ---------------------------------------------------------------------------
@@ -90,7 +93,7 @@ static std::string model_template() {
     return "";
 }
 
-static bool build_prompt(const Chat& msgs, const std::string& model_tmpl, std::string& out) {
+static bool build_prompt(const Chat& msgs, const std::string& model_tmpl, bool enable_thinking, std::string& out) {
     std::vector<llama_chat_message> chat;
     chat.reserve(msgs.size());
     size_t total = 0;
@@ -101,7 +104,9 @@ static bool build_prompt(const Chat& msgs, const std::string& model_tmpl, std::s
         chat.push_back(cm);
         total += m.second.size() + m.first.size() + 64;
     }
-    const char* candidates[2] = { model_tmpl.empty() ? nullptr : model_tmpl.c_str(), "zephyr" };
+    // Unknown-but-present templates are almost always ChatML-like; templates that are missing
+    // entirely belong to older models (Zephyr-style "<|user|>" tags).
+    const char* candidates[2] = { model_tmpl.empty() ? nullptr : model_tmpl.c_str(), model_tmpl.empty() ? "zephyr" : "chatml" };
     for (const char* tmpl : candidates) {
         if (!tmpl) continue;
         std::vector<char> buf(total * 2 + 2048);
@@ -110,7 +115,15 @@ static bool build_prompt(const Chat& msgs, const std::string& model_tmpl, std::s
             buf.resize((size_t)n + 1);
             n = apply_tmpl(0, g_model, tmpl, chat.data(), chat.size(), true, buf.data(), (int32_t)buf.size());
         }
-        if (n >= 0) { out.assign(buf.data(), (size_t)n); return true; }
+        if (n >= 0) {
+            out.assign(buf.data(), (size_t)n);
+            // Qwen3 / Qwen3.5 "hybrid thinking" models: an empty think block switches reasoning off
+            // (the official way). Without this they spend minutes "thinking" before answering.
+            if (!enable_thinking && model_tmpl.find("enable_thinking") != std::string::npos) {
+                out += "<think>\n\n</think>\n\n";
+            }
+            return true;
+        }
     }
     return false;
 }
@@ -179,7 +192,7 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeLoadModel(
         struct llama_model_params mparams = llama_model_default_params();
         mparams.n_gpu_layers = 0;
         mparams.use_mmap = true;
-        g_model = llama_load_model_from_file(path, mparams);
+        g_model = llama_model_load_from_file(path, mparams);
         env->ReleaseStringUTFChars(jpath, path);
 
         if (!g_model) { LOGE("Failed to load model from file"); return JNI_FALSE; }
@@ -192,10 +205,10 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeLoadModel(
         cparams.n_threads       = threads;
         cparams.n_threads_batch = threads;
 
-        g_ctx = llama_new_context_with_model(g_model, cparams);
+        g_ctx = llama_init_from_model(g_model, cparams);
         if (!g_ctx) {
             LOGE("Failed to create llama context (not enough RAM for this context size?)");
-            llama_free_model(g_model);
+            llama_model_free(g_model);
             g_model = nullptr;
             return JNI_FALSE;
         }
@@ -209,7 +222,7 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeLoadModel(
                 BatchGuard bg(512);
                 decode_chunk(bg.b, w.data(), (int)std::min<size_t>(w.size(), 64), 0);
             }
-            llama_kv_cache_clear(g_ctx);
+            kv_clear();
             g_cached.clear();
         }
 
@@ -275,7 +288,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
     JNIEnv* env, jobject,
     jobjectArray roles, jobjectArray contents,
-    jfloat temperature, jfloat top_p, jint max_tokens, jobject callback) {
+    jfloat temperature, jfloat top_p, jint max_tokens, jboolean enable_thinking, jobject callback) {
 
     jclass cb_class = env->GetObjectClass(callback);
     Callbacks cb;
@@ -320,7 +333,7 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
         std::vector<llama_token> tokens;
         while (true) {
             std::string prompt;
-            if (!build_prompt(msgs, tmpl, prompt)) { cb.error("This model's chat template is not supported."); return; }
+            if (!build_prompt(msgs, tmpl, enable_thinking == JNI_TRUE, prompt)) { cb.error("This model's chat template is not supported."); return; }
             if (!tokenize_text(prompt, tokens)) { cb.error("Could not read the message (tokenizer failed)."); return; }
             if ((int)tokens.size() + reserve <= n_ctx) break;
 
@@ -339,10 +352,10 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
         const size_t limit = std::min(g_cached.size(), tokens.size() - 1);
         while (n_keep < limit && g_cached[n_keep] == tokens[n_keep]) n_keep++;
         if (n_keep == 0) {
-            llama_kv_cache_clear(g_ctx);
+            kv_clear();
         } else if (n_keep < g_cached.size()) {
-            if (!llama_kv_cache_seq_rm(g_ctx, 0, (llama_pos)n_keep, -1)) {
-                llama_kv_cache_clear(g_ctx);
+            if (!kv_seq_rm((int)n_keep)) {
+                kv_clear();
                 n_keep = 0;
             }
         }
@@ -357,7 +370,7 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
             if (g_stop_requested.load()) { cb.complete(); return; }
             const int n = std::min(PREFILL_CHUNK, total - done);
             if (!decode_chunk(bg.b, tokens.data() + done, n, done)) {
-                llama_kv_cache_clear(g_ctx); g_cached.clear();
+                kv_clear(); g_cached.clear();
                 cb.error("The model failed while reading the message (out of memory?). Try a smaller model or context size.");
                 return;
             }
@@ -408,18 +421,18 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
 
         llama_sampler_free(smpl);
         if (failed) {
-            llama_kv_cache_clear(g_ctx); g_cached.clear();
+            kv_clear(); g_cached.clear();
             cb.error("The model stopped unexpectedly while writing the reply.");
             return;
         }
         cb.complete();
     } catch (const std::exception& e) {
         LOGE("Generate failed: %s", e.what());
-        if (g_ctx) llama_kv_cache_clear(g_ctx);
+        if (g_ctx) kv_clear();
         g_cached.clear();
         cb.error("Out of memory or internal error. Try a smaller model.");
     } catch (...) {
-        if (g_ctx) llama_kv_cache_clear(g_ctx);
+        if (g_ctx) kv_clear();
         g_cached.clear();
         cb.error("Internal error while generating.");
     }

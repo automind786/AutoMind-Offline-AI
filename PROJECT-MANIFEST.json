@@ -3,7 +3,7 @@
   "package": "com.automind.offlineai",
   "gradle": "8.7",
   "android_gradle_plugin": "8.6.1",
-  "llama_cpp_tag": "b4510",
+  "llama_cpp_tag": "b8746",
   "abis": [
     "arm64-v8a"
   ],

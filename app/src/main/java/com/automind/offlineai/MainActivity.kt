@@ -58,16 +58,18 @@ class MainActivity : ComponentActivity() {
                         onDeleteSession = viewModel::deleteSession,
                         onRegenerate = viewModel::regenerateLastResponse,
                         onSend = viewModel::sendMessage,
-                        onStop = viewModel::stopGeneration
+                        onStop = viewModel::stopGeneration,
+                        onSetMode = viewModel::setMode,
+                        onAttachDocument = viewModel::attachDocument,
+                        onClearDocument = viewModel::clearDocument,
+                        onDownloadModel = viewModel::downloadModel,
+                        exportChat = viewModel::exportChatText
                     )
                 }
 
                 if (showSettings) {
                     SettingsSheet(
-                        initialPrompt = state.systemPrompt,
-                        initialTemperature = state.temperature,
-                        initialThreads = state.threads,
-                        initialContextSize = state.contextSize,
+                        state = state,
                         onDismiss = { showSettings = false },
                         onSave = viewModel::saveSettings
                     )

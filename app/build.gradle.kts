@@ -42,6 +42,9 @@ android {
                     "-DGGML_LLAMAFILE=OFF",
                     "-DGGML_BACKEND_DL=OFF",
                     "-DGGML_CPU_ALL_VARIANTS=OFF",
+                    "-DGGML_CPU_KLEIDIAI=OFF",
+                    "-DLLAMA_BUILD_TOOLS=OFF",
+                    "-DLLAMA_OPENSSL=OFF",
                     "-DLLAMA_BUILD_COMMON=OFF",
                     "-DGGML_BUILD_TESTS=OFF",
                     "-DGGML_BUILD_EXAMPLES=OFF"

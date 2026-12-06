@@ -16,6 +16,7 @@ object NativeLlama {
         temperature: Float,
         topP: Float,
         maxTokens: Int,
+        enableThinking: Boolean,
         callback: NativeGenerationCallback
     )
 }

@@ -40,8 +40,16 @@ jobs:
         run: |
           mkdir -p app/src/main/cpp
           if [ ! -d "app/src/main/cpp/llama.cpp" ]; then
-            git clone --depth 1 --branch b4510 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
+            git clone --depth 1 --branch b8746 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
           fi
+
+      - name: Check llama.cpp API matches what the app expects
+        run: |
+          H=app/src/main/cpp/llama.cpp/include/llama.h
+          for sym in llama_model_load_from_file llama_init_from_model llama_model_free llama_memory_clear llama_get_memory llama_memory_seq_rm llama_vocab_is_eog llama_sampler_init_min_p llama_chat_apply_template llama_model_meta_val_str; do
+            grep -q "$sym" "$H" || { echo "::error::llama.h is missing $sym - the pinned llama.cpp tag does not match the app code"; exit 1; }
+          done
+          echo "llama.cpp API check passed"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

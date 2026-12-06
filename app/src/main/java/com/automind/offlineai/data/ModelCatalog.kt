@@ -51,62 +51,52 @@ object ModelCatalog {
         )
     )
 
-    /** Global models that chat well in Hindi / Hinglish on a phone. */
+    /** Global models that chat well in Hindi / Hinglish on a phone (newest generation first). */
     val curated = listOf(
         ModelCatalogItem(
-            id = "qwen-2-5-0-5b-q4km",
-            name = "Qwen 2.5 0.5B Instruct (fastest)",
-            fileName = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
-            downloadUrl = "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
-            sizeBytes = 400_000_000L,
-            ramRequirement = "2 GB+ RAM",
-            description = "Very fast on any phone, simple questions only",
-            maker = "Alibaba",
-            quality = 40
-        ),
-        ModelCatalogItem(
-            id = "llama-3-2-1b-q4km",
-            name = "Llama 3.2 1B Instruct",
-            fileName = "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
-            downloadUrl = "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/resolve/main/Llama-3.2-1B-Instruct-Q4_K_M.gguf",
-            sizeBytes = 810_000_000L,
-            ramRequirement = "3 GB+ RAM",
-            description = "Small and responsive for everyday questions",
-            maker = "Meta",
-            quality = 50
-        ),
-        ModelCatalogItem(
-            id = "qwen-2-5-1-5b-q4km",
-            name = "Qwen 2.5 1.5B Instruct",
-            fileName = "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
-            downloadUrl = "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
-            sizeBytes = 990_000_000L,
-            ramRequirement = "4 GB+ RAM",
-            description = "Good multilingual option for Hindi and office work",
-            maker = "Alibaba",
-            quality = 75
-        ),
-        ModelCatalogItem(
-            id = "gemma-2-2b-q4km",
-            name = "Gemma 2 2B Instruct",
-            fileName = "gemma-2-2b-it-Q4_K_M.gguf",
-            downloadUrl = "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf",
-            sizeBytes = 1_710_000_000L,
-            ramRequirement = "5 GB+ RAM",
-            description = "Compact instruction model for drafting and summaries",
-            maker = "Google",
-            quality = 70
-        ),
-        ModelCatalogItem(
-            id = "qwen-2-5-3b-q4km",
-            name = "Qwen 2.5 3B Instruct",
-            fileName = "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
-            downloadUrl = "https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf",
-            sizeBytes = 1_930_000_000L,
+            id = "qwen3-4b-instruct-2507-q4km",
+            name = "Qwen3 4B Instruct 2507 (smartest, recommended)",
+            fileName = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+            sizeBytes = 2_500_000_000L,
             ramRequirement = "6 GB+ RAM",
-            description = "Smartest small model here for reasoning and Hindi",
-            maker = "Alibaba",
-            quality = 90
+            description = "Best answers in Hindi, Hinglish and English that still fit a phone. Great for office work and study.",
+            maker = "Alibaba (Qwen)",
+            quality = 95
+        ),
+        ModelCatalogItem(
+            id = "qwen3-5-4b-q4km",
+            name = "Qwen3.5 4B (newest)",
+            fileName = "Qwen3.5-4B-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf",
+            sizeBytes = 3_000_000_000L,
+            ramRequirement = "8 GB+ RAM",
+            description = "Newest generation, very strong reasoning. Heavier and a little slower than Qwen3 4B.",
+            maker = "Alibaba (Qwen)",
+            quality = 93,
+            note = "Newest model family: if it does not load, use Qwen3 4B Instruct."
+        ),
+        ModelCatalogItem(
+            id = "gemma-3-4b-q4km",
+            name = "Gemma 3 4B Instruct",
+            fileName = "gemma-3-4b-it-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf",
+            sizeBytes = 2_490_000_000L,
+            ramRequirement = "6 GB+ RAM",
+            description = "Google's model with strong multilingual writing (140+ languages incl. Hindi).",
+            maker = "Google",
+            quality = 85
+        ),
+        ModelCatalogItem(
+            id = "qwen3-1-7b-q4km",
+            name = "Qwen3 1.7B (fast and smart)",
+            fileName = "Qwen3-1.7B-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
+            sizeBytes = 1_110_000_000L,
+            ramRequirement = "4 GB+ RAM",
+            description = "Best choice for 4 GB phones: quick replies with decent Hindi.",
+            maker = "Alibaba (Qwen)",
+            quality = 72
         ),
         ModelCatalogItem(
             id = "llama-3-2-3b-q4km",
@@ -117,9 +107,50 @@ object ModelCatalog {
             ramRequirement = "6 GB+ RAM",
             description = "Strong English and good general chat",
             maker = "Meta",
-            quality = 80
+            quality = 70
+        ),
+        ModelCatalogItem(
+            id = "qwen-2-5-1-5b-q4km",
+            name = "Qwen 2.5 1.5B Instruct",
+            fileName = "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf",
+            sizeBytes = 990_000_000L,
+            ramRequirement = "3 GB+ RAM",
+            description = "Light multilingual model for older phones",
+            maker = "Alibaba (Qwen)",
+            quality = 60
+        ),
+        ModelCatalogItem(
+            id = "gemma-3-1b-q4km",
+            name = "Gemma 3 1B Instruct",
+            fileName = "gemma-3-1b-it-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
+            sizeBytes = 810_000_000L,
+            ramRequirement = "3 GB+ RAM",
+            description = "Tiny and quick for simple questions",
+            maker = "Google",
+            quality = 52
+        ),
+        ModelCatalogItem(
+            id = "qwen-2-5-0-5b-q4km",
+            name = "Qwen 2.5 0.5B Instruct (fastest)",
+            fileName = "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+            downloadUrl = "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
+            sizeBytes = 400_000_000L,
+            ramRequirement = "2 GB+ RAM",
+            description = "Instant replies on any phone, simple questions only",
+            maker = "Alibaba (Qwen)",
+            quality = 35
         )
     )
 
     val all: List<ModelCatalogItem> get() = curated + indian
+
+    /** Smartest chat model that comfortably fits this phone's RAM (file + ~600 MB working memory <= 60% of RAM). */
+    fun recommended(totalRamBytes: Long): ModelCatalogItem? {
+        if (totalRamBytes <= 0L) return curated.minByOrNull { it.sizeBytes }
+        return all.filter { it.chatCapable && it.sizeBytes + 600_000_000L <= totalRamBytes * 0.60 }
+            .maxByOrNull { it.quality }
+            ?: curated.minByOrNull { it.sizeBytes }
+    }
 }

@@ -7,6 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.automind.offlineai.BuildConfig
 import com.automind.offlineai.data.ChatMessage
+import com.automind.offlineai.data.ChatModes
+import com.automind.offlineai.data.DocumentTools
+import com.automind.offlineai.data.ThinkFilter
 import com.automind.offlineai.data.ChatSession
 import com.automind.offlineai.data.DownloadProgress
 import com.automind.offlineai.data.ModelCatalog
@@ -32,6 +35,7 @@ import java.util.UUID
 const val DEFAULT_SYSTEM_PROMPT = "You are AutoMind, a helpful offline assistant. Reply in the same language the user writes in (Hindi, Hinglish or English). Be clear, accurate and concise. Never invent facts, dates, figures or legal rules; if you are not sure, say so. Ask one short follow-up question only when essential information is missing."
 
 private const val MAX_REPLY_TOKENS = 1024
+private const val MAX_REPLY_TOKENS_THINKING = 2048
 
 data class AutoMindUiState(
     val sessions: List<ChatSession> = emptyList(),
@@ -44,9 +48,15 @@ data class AutoMindUiState(
     val loadingModelId: String? = null,
     val downloadProgress: DownloadProgress? = null,
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
-    val temperature: Float = 0.7f,
+    val temperature: Float = 0.6f,
     val threads: Int = 4,
     val contextSize: Int = 2048,
+    val modeId: String = "assistant",
+    val userProfile: String = "",
+    val deepThinking: Boolean = false,
+    val speechLang: String = "hi-IN",
+    val isReasoning: Boolean = false,
+    val attachedDocName: String? = null,
     val tokensPerSecond: Float = 0f,
     val promptProcessed: Int = 0,
     val promptTotal: Int = 0,
@@ -65,10 +75,22 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<AutoMindUiState> = _uiState.asStateFlow()
     private var downloadJob: Job? = null
 
+    private var docChunks: List<String> = emptyList()
+
     init {
         // Native state never survives process death; do not advertise a persisted ID as loaded.
         modelRepository.setActiveId(null)
+        // Reload the model used last time so the app is ready to chat as soon as it opens.
+        val lastId = settings.getString("last_model_id", null)
+        if (lastId != null) {
+            modelRepository.all().firstOrNull { it.id == lastId && java.io.File(it.path).isFile }?.let { loadModel(it) }
+        }
     }
+
+    private fun totalRamBytes(): Long = runCatching {
+        val am = getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem
+    }.getOrDefault(0L)
 
     private fun initialState(): AutoMindUiState {
         val sessions = readSessions().ifEmpty {
@@ -81,9 +103,13 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
             messages = current.messages,
             models = modelRepository.all(),
             systemPrompt = settings.getString("system_prompt", DEFAULT_SYSTEM_PROMPT) ?: DEFAULT_SYSTEM_PROMPT,
-            temperature = settings.getFloat("temperature", 0.7f).coerceIn(0.1f, 1.5f),
+            temperature = settings.getFloat("temperature", 0.6f).coerceIn(0.1f, 1.5f),
             threads = settings.getInt("threads", defaultThreads()).coerceIn(1, 8),
-            contextSize = settings.getInt("context_size", 2048).coerceIn(512, 8192)
+            contextSize = settings.getInt("context_size", if (totalRamBytes() >= 5_500_000_000L) 4096 else 2048).coerceIn(512, 8192),
+            modeId = settings.getString("mode_id", "assistant") ?: "assistant",
+            userProfile = settings.getString("user_profile", "") ?: "",
+            deepThinking = settings.getBoolean("deep_thinking", false),
+            speechLang = settings.getString("speech_lang", "hi-IN") ?: "hi-IN"
         )
     }
 
@@ -98,9 +124,10 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun newChat() {
+        docChunks = emptyList()
         val newSession = ChatSession(UUID.randomUUID().toString(), "New chat", emptyList(), System.currentTimeMillis())
         val sessions = listOf(newSession) + _uiState.value.sessions
-        _uiState.update { it.copy(sessions = sessions, selectedSessionId = newSession.id, messages = emptyList(), statusMessage = "New offline chat") }
+        _uiState.update { it.copy(sessions = sessions, selectedSessionId = newSession.id, messages = emptyList(), attachedDocName = null, statusMessage = "New offline chat") }
         persistSessions(sessions)
     }
 
@@ -153,12 +180,14 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
         persistCurrentMessages(updatedMessages)
 
         val history = conversation.filter { it.content.isNotBlank() && !it.content.startsWith("⚠️") }.takeLast(30)
+        val systemText = buildSystemPrompt(snapshot, prompt)
+        val temperature = minOf(snapshot.temperature, ChatModes.byId(snapshot.modeId).maxTemperature)
         val roles = ArrayList<String>(history.size + 1).apply {
             add("system")
             history.forEach { add(if (it.role == "assistant") "assistant" else "user") }
         }
         val contents = ArrayList<String>(history.size + 1).apply {
-            add(snapshot.systemPrompt)
+            add(systemText)
             history.forEach { add(it.content) }
         }
         _uiState.update { it.copy(promptProcessed = 0, promptTotal = 0) }
@@ -170,16 +199,16 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
             var lastFlush = 0L
             var finished = false
 
-            fun appendToAssistant(text: String) {
+            val raw = StringBuilder()
+
+            fun publish(final: Boolean) {
+                val result = ThinkFilter.filter(raw.toString(), final)
+                val visible = if (final) result.visible.trim() else result.visible.trimStart()
                 _uiState.update { state ->
                     val changed = state.messages.toMutableList()
                     val idx = changed.indexOfLast { it.id == assistantMessage.id }
-                    if (idx >= 0) {
-                        val old = changed[idx].content
-                        val addition = if (old.isEmpty()) text.trimStart() else text
-                        changed[idx] = changed[idx].copy(content = old + addition)
-                    }
-                    state.copy(messages = changed)
+                    if (idx >= 0 && changed[idx].content != visible) changed[idx] = changed[idx].copy(content = visible)
+                    state.copy(messages = changed, isReasoning = result.reasoning && !final)
                 }
             }
 
@@ -188,11 +217,11 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
                 val now = SystemClock.elapsedRealtime()
                 if (!force && now - lastFlush < 40L) return
                 lastFlush = now
-                val text = pending.toString()
+                raw.append(pending)
                 pending.setLength(0)
                 val elapsed = (now - firstTokenAt).coerceAtLeast(1L)
                 val speed = if (emittedChunks > 1) (emittedChunks - 1) * 1000f / elapsed.toFloat() else 0f
-                appendToAssistant(text)
+                publish(false)
                 _uiState.update { it.copy(tokensPerSecond = speed) }
             }
 
@@ -200,6 +229,7 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
                 if (finished) return
                 finished = true
                 flush(true)
+                publish(true)
                 _uiState.update { state ->
                     val changed = state.messages.toMutableList()
                     val idx = changed.indexOfLast { it.id == assistantMessage.id }
@@ -213,7 +243,7 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
                         }
                         changed[idx] = changed[idx].copy(content = newText)
                     }
-                    state.copy(messages = changed, isGenerating = false, promptProcessed = 0, promptTotal = 0, statusMessage = error ?: status)
+                    state.copy(messages = changed, isGenerating = false, isReasoning = false, promptProcessed = 0, promptTotal = 0, statusMessage = error ?: status)
                 }
                 persistCurrentMessages(_uiState.value.messages)
             }
@@ -222,9 +252,10 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
                 NativeLlama.nativeGenerate(
                     roles.toTypedArray(),
                     contents.toTypedArray(),
-                    snapshot.temperature,
+                    temperature,
                     0.9f,
-                    MAX_REPLY_TOKENS,
+                    if (snapshot.deepThinking) MAX_REPLY_TOKENS_THINKING else MAX_REPLY_TOKENS,
+                    snapshot.deepThinking,
                     object : NativeGenerationCallback {
                         override fun onPromptProgress(processed: Int, total: Int) {
                             _uiState.update { it.copy(promptProcessed = processed, promptTotal = total) }
@@ -286,6 +317,7 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
                 val loaded = NativeLlama.nativeLoadModel(model.path, _uiState.value.contextSize, _uiState.value.threads)
                 if (loaded) {
                     modelRepository.setActiveId(model.id)
+                    settings.edit().putString("last_model_id", model.id).apply()
                     val memInfo = android.app.ActivityManager.MemoryInfo().also {
                         (getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it)
                     }
@@ -314,6 +346,7 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
             runCatching { NativeLlama.nativeCancelGeneration() }
             runCatching { NativeLlama.nativeUnloadModel() }
             modelRepository.setActiveId(null)
+            settings.edit().remove("last_model_id").apply()
             _uiState.update { it.copy(activeModelId = null, statusMessage = "Model unloaded; native memory released.") }
         }
     }
@@ -326,6 +359,7 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
                 modelRepository.setActiveId(null)
             }
             modelRepository.remove(model.id)
+            if (settings.getString("last_model_id", null) == model.id) settings.edit().remove("last_model_id").apply()
             _uiState.update {
                 it.copy(
                     models = modelRepository.all(),
@@ -352,8 +386,10 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(downloadProgress = DownloadProgress(item.name, bytes, total, speed)) }
                 }
                 _uiState.update {
-                    it.copy(models = modelRepository.all(), downloadProgress = null, statusMessage = "${downloaded.name} downloaded. Tap Load to start chatting.")
+                    it.copy(models = modelRepository.all(), downloadProgress = null, statusMessage = "${downloaded.name} downloaded.")
                 }
+                // First model on this phone: load it straight away so the user can chat immediately.
+                if (_uiState.value.activeModelId == null && !_uiState.value.isModelLoading) loadModel(downloaded)
             } catch (error: Throwable) {
                 _uiState.update {
                     it.copy(downloadProgress = null, statusMessage = error.message ?: "Model download failed.")
@@ -403,18 +439,75 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun saveSettings(systemPrompt: String, temperature: Float, threads: Int, contextSize: Int) {
+    fun saveSettings(
+        systemPrompt: String, temperature: Float, threads: Int, contextSize: Int,
+        userProfile: String, deepThinking: Boolean, speechLang: String
+    ) {
         val safePrompt = systemPrompt.trim().ifBlank { DEFAULT_SYSTEM_PROMPT }
         val safeTemperature = temperature.coerceIn(0.1f, 1.5f)
         val safeThreads = threads.coerceIn(1, 8)
         val safeContextSize = contextSize.coerceIn(512, 8192)
+        val safeProfile = userProfile.trim().take(500)
         settings.edit()
             .putString("system_prompt", safePrompt)
             .putFloat("temperature", safeTemperature)
             .putInt("threads", safeThreads)
             .putInt("context_size", safeContextSize)
+            .putString("user_profile", safeProfile)
+            .putBoolean("deep_thinking", deepThinking)
+            .putString("speech_lang", speechLang)
             .apply()
-        _uiState.update { it.copy(systemPrompt = safePrompt, temperature = safeTemperature, threads = safeThreads, contextSize = safeContextSize, statusMessage = "Settings saved on this device. Reload the model to apply context and thread changes.") }
+        _uiState.update {
+            it.copy(
+                systemPrompt = safePrompt, temperature = safeTemperature, threads = safeThreads, contextSize = safeContextSize,
+                userProfile = safeProfile, deepThinking = deepThinking, speechLang = speechLang,
+                statusMessage = "Settings saved. Reload the model to apply context and thread changes."
+            )
+        }
+    }
+
+    fun setMode(id: String) {
+        val mode = ChatModes.byId(id)
+        settings.edit().putString("mode_id", mode.id).apply()
+        _uiState.update { it.copy(modeId = mode.id, statusMessage = "${mode.emoji} ${mode.name} mode") }
+    }
+
+    fun attachDocument(uri: Uri) {
+        _uiState.update { it.copy(statusMessage = "Reading document…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val doc = DocumentTools.load(getApplication<Application>(), uri)
+                docChunks = doc.chunks
+                _uiState.update {
+                    it.copy(attachedDocName = doc.name, statusMessage = "📄 ${doc.name} attached (${doc.characters / 1000 + 1}k characters). Ask questions about it.")
+                }
+            } catch (error: Throwable) {
+                _uiState.update { it.copy(statusMessage = error.message ?: "Could not read this document.") }
+            }
+        }
+    }
+
+    fun clearDocument() {
+        docChunks = emptyList()
+        _uiState.update { it.copy(attachedDocName = null, statusMessage = "Document removed.") }
+    }
+
+    fun exportChatText(): String = buildString {
+        append("AutoMind chat\n\n")
+        _uiState.value.messages.filter { it.content.isNotBlank() }.forEach {
+            append(if (it.role == "user") "You: " else "AutoMind: ").append(it.content).append("\n\n")
+        }
+    }
+
+    private fun buildSystemPrompt(state: AutoMindUiState, query: String): String {
+        val mode = ChatModes.byId(state.modeId)
+        val base = if (mode.id == "custom") state.systemPrompt else mode.prompt
+        return buildString {
+            append(base)
+            if (state.userProfile.isNotBlank()) append("\n\nAbout the user (use only when relevant): ").append(state.userProfile)
+            val docName = state.attachedDocName
+            if (docName != null && docChunks.isNotEmpty()) append("\n\n").append(DocumentTools.buildContext(docName, docChunks, query))
+        }
     }
 
     private fun persistCurrentMessages(messages: List<ChatMessage>) {
