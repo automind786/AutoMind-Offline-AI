@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.automind.offlineai.BuildConfig
 import com.automind.offlineai.data.ChatMessage
 import com.automind.offlineai.data.ChatSession
 import com.automind.offlineai.data.DownloadProgress
@@ -28,7 +29,9 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 
-const val DEFAULT_SYSTEM_PROMPT = "You are a helpful Indian office AI assistant. Fluent in Hindi, Hinglish, and English. Write clearly, politely, and accurately. For office work, use professional formatting. Do not invent facts, dates, figures, or legal rules. Ask a concise follow-up when essential information is missing."
+const val DEFAULT_SYSTEM_PROMPT = "You are AutoMind, a helpful offline assistant. Reply in the same language the user writes in (Hindi, Hinglish or English). Be clear, accurate and concise. Never invent facts, dates, figures or legal rules; if you are not sure, say so. Ask one short follow-up question only when essential information is missing."
+
+private const val MAX_REPLY_TOKENS = 1024
 
 data class AutoMindUiState(
     val sessions: List<ChatSession> = emptyList(),
@@ -45,6 +48,8 @@ data class AutoMindUiState(
     val threads: Int = 4,
     val contextSize: Int = 2048,
     val tokensPerSecond: Float = 0f,
+    val promptProcessed: Int = 0,
+    val promptTotal: Int = 0,
     val statusMessage: String = "Offline engine ready. Load a GGUF model to begin."
 ) {
     val activeModel: ModelEntry?
@@ -77,9 +82,19 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
             models = modelRepository.all(),
             systemPrompt = settings.getString("system_prompt", DEFAULT_SYSTEM_PROMPT) ?: DEFAULT_SYSTEM_PROMPT,
             temperature = settings.getFloat("temperature", 0.7f).coerceIn(0.1f, 1.5f),
-            threads = settings.getInt("threads", 4).coerceIn(1, 8),
+            threads = settings.getInt("threads", defaultThreads()).coerceIn(1, 8),
             contextSize = settings.getInt("context_size", 2048).coerceIn(512, 8192)
         )
+    }
+
+    private fun defaultThreads(): Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 6)
+
+    private fun cpuSupportsDotProd(): Boolean =
+        runCatching { java.io.File("/proc/cpuinfo").readText().contains("asimddp") }.getOrDefault(true)
+
+    override fun onCleared() {
+        runCatching { NativeLlama.nativeCancelGeneration() }
+        super.onCleared()
     }
 
     fun newChat() {
@@ -137,7 +152,7 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
         }
         persistCurrentMessages(updatedMessages)
 
-        val history = conversation.filter { it.content.isNotBlank() }.takeLast(30)
+        val history = conversation.filter { it.content.isNotBlank() && !it.content.startsWith("⚠️") }.takeLast(30)
         val roles = ArrayList<String>(history.size + 1).apply {
             add("system")
             history.forEach { add(if (it.role == "assistant") "assistant" else "user") }
@@ -146,54 +161,91 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
             add(snapshot.systemPrompt)
             history.forEach { add(it.content) }
         }
-        val startTime = SystemClock.elapsedRealtime()
-        var emittedTokens = 0
+        _uiState.update { it.copy(promptProcessed = 0, promptTotal = 0) }
 
         viewModelScope.launch(Dispatchers.IO) {
+            val pending = StringBuilder()
+            var emittedChunks = 0
+            var firstTokenAt = 0L
+            var lastFlush = 0L
+            var finished = false
+
+            fun appendToAssistant(text: String) {
+                _uiState.update { state ->
+                    val changed = state.messages.toMutableList()
+                    val idx = changed.indexOfLast { it.id == assistantMessage.id }
+                    if (idx >= 0) {
+                        val old = changed[idx].content
+                        val addition = if (old.isEmpty()) text.trimStart() else text
+                        changed[idx] = changed[idx].copy(content = old + addition)
+                    }
+                    state.copy(messages = changed)
+                }
+            }
+
+            fun flush(force: Boolean) {
+                if (pending.isEmpty()) return
+                val now = SystemClock.elapsedRealtime()
+                if (!force && now - lastFlush < 40L) return
+                lastFlush = now
+                val text = pending.toString()
+                pending.setLength(0)
+                val elapsed = (now - firstTokenAt).coerceAtLeast(1L)
+                val speed = if (emittedChunks > 1) (emittedChunks - 1) * 1000f / elapsed.toFloat() else 0f
+                appendToAssistant(text)
+                _uiState.update { it.copy(tokensPerSecond = speed) }
+            }
+
+            fun end(status: String, error: String? = null) {
+                if (finished) return
+                finished = true
+                flush(true)
+                _uiState.update { state ->
+                    val changed = state.messages.toMutableList()
+                    val idx = changed.indexOfLast { it.id == assistantMessage.id }
+                    if (idx >= 0) {
+                        val old = changed[idx].content.trimEnd()
+                        val newText = when {
+                            error != null && old.isBlank() -> "⚠️ $error"
+                            error != null -> "$old\n\n⚠️ $error"
+                            old.isBlank() -> "No reply was generated. Try rephrasing, or pick a different model."
+                            else -> old
+                        }
+                        changed[idx] = changed[idx].copy(content = newText)
+                    }
+                    state.copy(messages = changed, isGenerating = false, promptProcessed = 0, promptTotal = 0, statusMessage = error ?: status)
+                }
+                persistCurrentMessages(_uiState.value.messages)
+            }
+
             try {
                 NativeLlama.nativeGenerate(
                     roles.toTypedArray(),
                     contents.toTypedArray(),
                     snapshot.temperature,
                     0.9f,
+                    MAX_REPLY_TOKENS,
                     object : NativeGenerationCallback {
-                        override fun onToken(token: String) {
-                            emittedTokens += 1
-                            val elapsed = (SystemClock.elapsedRealtime() - startTime).coerceAtLeast(1L)
-                            val speed = emittedTokens * 1000f / elapsed.toFloat()
-                            _uiState.update { state ->
-                                val changed = state.messages.toMutableList()
-                                val last = changed.indexOfLast { it.id == assistantMessage.id }
-                                if (last >= 0) changed[last] = changed[last].copy(content = changed[last].content + token)
-                                state.copy(messages = changed, tokensPerSecond = speed)
-                            }
+                        override fun onPromptProgress(processed: Int, total: Int) {
+                            _uiState.update { it.copy(promptProcessed = processed, promptTotal = total) }
                         }
 
-                        override fun onComplete() {
-                            finishGeneration("Generation complete")
+                        override fun onTokenBytes(bytes: ByteArray) {
+                            if (firstTokenAt == 0L) firstTokenAt = SystemClock.elapsedRealtime()
+                            emittedChunks += 1
+                            pending.append(String(bytes, Charsets.UTF_8))
+                            flush(false)
                         }
 
-                        override fun onError(message: String) {
-                            val errorMessage = if (message.isBlank()) "Native inference failed." else message
-                            _uiState.update { state ->
-                                val changed = state.messages.toMutableList()
-                                val last = changed.indexOfLast { it.id == assistantMessage.id }
-                                if (last >= 0) {
-                                    val oldText = changed[last].content
-                                    changed[last] = changed[last].copy(
-                                        content = if (oldText.isBlank()) "Error: $errorMessage" else "$oldText\n\nError: $errorMessage"
-                                    )
-                                }
-                                state.copy(messages = changed, isGenerating = false, statusMessage = errorMessage)
-                            }
-                            persistCurrentMessages(_uiState.value.messages)
-                        }
+                        override fun onComplete() = end("Generation complete")
+
+                        override fun onError(message: String) =
+                            end("Error", message.ifBlank { "Native inference failed." })
                     }
                 )
+                end("Generation complete")   // safety net if native returned without a callback
             } catch (error: Throwable) {
-                val message = error.message ?: "The native engine could not start."
-                _uiState.update { it.copy(isGenerating = false, statusMessage = message) }
-                persistCurrentMessages(_uiState.value.messages)
+                end("Error", error.message ?: "The native engine could not start.")
             }
         }
     }
@@ -217,17 +269,30 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
 
     fun loadModel(model: ModelEntry) {
         if (_uiState.value.isModelLoading) return
+        if (_uiState.value.isGenerating) {
+            _uiState.update { it.copy(statusMessage = "Stop the current reply before switching models.") }
+            return
+        }
+        if (BuildConfig.REQUIRES_DOTPROD && !cpuSupportsDotProd()) {
+            _uiState.update { it.copy(statusMessage = "This phone's CPU is too old for the fast build. Install the 'compat' APK instead.") }
+            return
+        }
         _uiState.update { it.copy(isModelLoading = true, loadingModelId = model.id, statusMessage = "Releasing previous model memory…") }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 runCatching { NativeLlama.nativeCancelGeneration() }
                 runCatching { NativeLlama.nativeUnloadModel() }
-                _uiState.update { it.copy(statusMessage = "Loading ${model.name}…") }
+                _uiState.update { it.copy(statusMessage = "Loading ${model.name}… (first load can take up to a minute)") }
                 val loaded = NativeLlama.nativeLoadModel(model.path, _uiState.value.contextSize, _uiState.value.threads)
                 if (loaded) {
                     modelRepository.setActiveId(model.id)
+                    val memInfo = android.app.ActivityManager.MemoryInfo().also {
+                        (getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it)
+                    }
+                    val heavy = memInfo.totalMem > 0 && model.sizeBytes > memInfo.totalMem * 0.5
+                    val note = if (heavy) " ⚠ Big model for this phone — replies may be slow; try a smaller one." else " Chat works offline."
                     _uiState.update {
-                        it.copy(activeModelId = model.id, isModelLoading = false, loadingModelId = null, statusMessage = "${model.name} loaded. Chat works offline.")
+                        it.copy(activeModelId = model.id, isModelLoading = false, loadingModelId = null, statusMessage = "${model.name} loaded.$note")
                     }
                 } else {
                     modelRepository.setActiveId(null)
@@ -273,7 +338,14 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
 
     fun downloadModel(item: ModelCatalogItem) {
         if (downloadJob?.isActive == true) return
-        _uiState.update { it.copy(downloadProgress = DownloadProgress(item.name, 0L, item.sizeBytes), statusMessage = "Downloading ${item.name}…") }
+        if (!item.chatCapable) { /* allowed, but the card already warns the user */ }
+        val partialBytes = downloader.partialFor(item.fileName).let { if (it.isFile) it.length() else 0L }
+        val freeBytes = getApplication<Application>().filesDir.usableSpace
+        if (item.sizeBytes > 0L && freeBytes < (item.sizeBytes - partialBytes) * 1.03) {
+            _uiState.update { it.copy(statusMessage = "Not enough free storage for ${item.name}. Free up space and try again.") }
+            return
+        }
+        _uiState.update { it.copy(downloadProgress = DownloadProgress(item.name, 0L, item.sizeBytes), statusMessage = if (partialBytes > 0L) "Resuming ${item.name}…" else "Downloading ${item.name}…") }
         downloadJob = viewModelScope.launch {
             try {
                 val downloaded = downloader.download(item) { bytes, total, speed ->
@@ -343,11 +415,6 @@ class AutoMindViewModel(application: Application) : AndroidViewModel(application
             .putInt("context_size", safeContextSize)
             .apply()
         _uiState.update { it.copy(systemPrompt = safePrompt, temperature = safeTemperature, threads = safeThreads, contextSize = safeContextSize, statusMessage = "Settings saved on this device. Reload the model to apply context and thread changes.") }
-    }
-
-    private fun finishGeneration(status: String) {
-        _uiState.update { it.copy(isGenerating = false, statusMessage = status) }
-        persistCurrentMessages(_uiState.value.messages)
     }
 
     private fun persistCurrentMessages(messages: List<ChatMessage>) {

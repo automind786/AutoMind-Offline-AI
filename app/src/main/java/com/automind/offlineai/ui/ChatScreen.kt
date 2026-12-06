@@ -1,6 +1,19 @@
 package com.automind.offlineai.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,7 +64,13 @@ fun ChatScreen(
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.content?.length) { if (state.messages.isNotEmpty()) listState.animateScrollToItem(state.messages.lastIndex) }
+    // Follow the reply while it streams, but stop following if the user scrolled up to read.
+    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.content?.length, state.isGenerating) {
+        val info = listState.layoutInfo
+        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val nearEnd = info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 2
+        if (nearEnd) listState.scrollBy(100_000f)
+    }
     ModalNavigationDrawer(drawerState = drawer, drawerContent = {
         ModalDrawerSheet(drawerContainerColor = Color(0xFF171717), modifier = Modifier.width(310.dp)) {
             Column(Modifier.fillMaxSize().padding(14.dp)) {
@@ -100,21 +119,21 @@ fun ChatScreen(
             }, navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, "Open sidebar", tint = Color(0xFFECECEC)) } }, actions = { IconButton(onClick = onNewChat, enabled = !state.isGenerating) { Icon(Icons.Default.Add, "New chat", tint = Color(0xFFECECEC)) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF212121)))
         }, bottomBar = {
             Column(Modifier.fillMaxWidth().background(Color(0xFF212121)).imePadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF10A37F))); Spacer(Modifier.width(7.dp)); Text(if (state.isGenerating) "${String.format(Locale.getDefault(), "%.1f", state.tokensPerSecond)} tokens/s" else state.statusMessage, color = Color(0xFFB4B4B4), style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF10A37F))); Spacer(Modifier.width(7.dp)); Text(if (state.isGenerating && state.tokensPerSecond > 0f) "${String.format(Locale.getDefault(), "%.1f", state.tokensPerSecond)} tokens/s" else if (state.isGenerating) "Working on it…" else state.statusMessage, color = Color(0xFFB4B4B4), style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF2F2F2F)).padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.Bottom) {
                     IconButton(onClick = onOpenModels, modifier = Modifier.size(42.dp)) { Icon(Icons.Default.Add, "Import or manage models", tint = Color(0xFFB4B4B4)) }
-                    BasicTextField(value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 42.dp).padding(horizontal = 8.dp, vertical = 11.dp), textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFFECECEC)), cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF10A37F)), decorationBox = { inner -> Box { if (input.isEmpty()) Text("Message AutoMind...", color = Color(0xFFB4B4B4)); inner() } })
-                    if (state.isGenerating) { IconButton(onClick = onStop, modifier = Modifier.size(42.dp).clip(CircleShape).background(Color.White)) { Icon(Icons.Default.Stop, "Stop generation", tint = Color.Black) } } else { IconButton(onClick = { val text = input.trim(); if (text.isNotEmpty()) { input = ""; onSend(text) } }, enabled = input.isNotBlank() && state.activeModel != null, modifier = Modifier.size(42.dp).clip(CircleShape).background(if (input.isNotBlank() && state.activeModel != null) Color.White else Color(0xFF777777))) { Icon(Icons.Default.Send, "Send", tint = Color.Black) } }
+                    BasicTextField(value = input, onValueChange = { input = it }, maxLines = 6, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 42.dp).padding(horizontal = 8.dp, vertical = 11.dp), textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color(0xFFECECEC)), cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF10A37F)), decorationBox = { inner -> Box { if (input.isEmpty()) Text("Message AutoMind...", color = Color(0xFFB4B4B4)); inner() } })
+                    if (state.isGenerating) { IconButton(onClick = onStop, modifier = Modifier.size(42.dp).clip(CircleShape).background(Color.White)) { Icon(Icons.Default.Stop, "Stop generation", tint = Color.Black) } } else { IconButton(onClick = { val text = input.trim(); if (text.isNotEmpty()) { input = ""; onSend(text) } }, enabled = input.isNotBlank() && state.activeModel != null && !state.isModelLoading, modifier = Modifier.size(42.dp).clip(CircleShape).background(if (input.isNotBlank() && state.activeModel != null && !state.isModelLoading) Color.White else Color(0xFF777777))) { Icon(Icons.Default.Send, "Send", tint = Color.Black) } }
                 }
                 Text("AutoMind can make mistakes. Verify important information.", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = Color(0xFF777777), style = MaterialTheme.typography.labelSmall)
             }
         }) { padding ->
             if (state.messages.isEmpty()) WelcomeContent(Modifier.fillMaxSize().padding(padding), onOpenModels, onSend) else LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(20.dp), contentPadding = PaddingValues(top = 14.dp, bottom = 14.dp)) {
-                items(state.messages, key = { it.id }) { message ->
+                items(state.messages.filterNot { it.role == "assistant" && it.content.isBlank() && state.isGenerating }, key = { it.id }) { message ->
                     val lastAssistant = message.role == "assistant" && message.id == state.messages.lastOrNull { it.role == "assistant" }?.id
                     MessageBubble(message, showRegenerate = lastAssistant && !state.isGenerating, onRegenerate = onRegenerate)
                 }
-                if (state.isGenerating && state.messages.lastOrNull()?.content.isNullOrBlank()) item { Text("Thinking…", color = Color(0xFFB4B4B4)) }
+                if (state.isGenerating && state.messages.lastOrNull()?.content.isNullOrBlank()) item(key = "thinking") { ThinkingIndicator(state.promptProcessed, state.promptTotal) }
             }
         }
     }
@@ -139,7 +158,7 @@ private fun MessageBubble(message: ChatMessage, showRegenerate: Boolean, onRegen
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
         if (user) Surface(color = Color(0xFF2F2F2F), shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth(0.88f)) { Text(message.content, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge) }
         else {
-            AssistantMarkdown(message.content)
+            SelectionContainer { AssistantMarkdown(message.content) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { clipboard.setText(AnnotatedString(message.content)) }, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.ContentCopy, "Copy response", tint = Color(0xFFB4B4B4), modifier = Modifier.size(17.dp)) }
                 Text("Copy", color = Color(0xFFB4B4B4), style = MaterialTheme.typography.labelSmall)
@@ -165,7 +184,7 @@ private fun AssistantMarkdown(content: String) {
                 Surface(color = Color(0xFF0D0D0D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("Copy code", color = Color(0xFFB4B4B4)) } }
-                        Text(code, color = Color(0xFFECECEC), style = MaterialTheme.typography.bodySmall)
+                        Text(code, color = Color(0xFFECECEC), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.horizontalScroll(rememberScrollState()))
                     }
                 }
             } else {
@@ -175,12 +194,59 @@ private fun AssistantMarkdown(content: String) {
                         trimmed.startsWith("### ") -> Text(trimmed.removePrefix("### "), color = Color(0xFFECECEC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                         trimmed.startsWith("## ") -> Text(trimmed.removePrefix("## "), color = Color(0xFFECECEC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
                         trimmed.startsWith("# ") -> Text(trimmed.removePrefix("# "), color = Color(0xFFECECEC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
-                        trimmed.startsWith("- ") || trimmed.startsWith("* ") -> Text("•  ${trimmed.drop(2)}", color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
-                        trimmed.matches(Regex("\\d+\\. .*")) -> Text(trimmed, color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
-                        trimmed.isNotBlank() -> Text(trimmed.replace("**", ""), color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
+                        trimmed.startsWith("- ") || trimmed.startsWith("* ") -> Text(inlineMarkdown("•  ${trimmed.drop(2)}"), color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
+                        trimmed.matches(Regex("\\d+\\. .*")) -> Text(inlineMarkdown(trimmed), color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
+                        trimmed.isNotBlank() -> Text(inlineMarkdown(trimmed), color = Color(0xFFECECEC), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun ThinkingIndicator(processed: Int, total: Int) {
+    var seconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); seconds++ } }
+    val pulse by rememberInfiniteTransition(label = "thinking").animateFloat(
+        initialValue = 0.35f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse), label = "pulse"
+    )
+    val reading = total > 0 && processed < total
+    val label = if (reading) "Reading your message… ${(processed * 100 / total).coerceIn(0, 100)}%" else "Thinking…"
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(9.dp).alpha(pulse).clip(CircleShape).background(Color(0xFF10A37F)))
+            Spacer(Modifier.width(10.dp))
+            Text(label, color = Color(0xFFB4B4B4), style = MaterialTheme.typography.bodyLarge)
+            if (seconds >= 3) Text("  ·  ${seconds}s", color = Color(0xFF777777), style = MaterialTheme.typography.labelMedium)
+        }
+        if (reading) LinearProgressIndicator(progress = { processed.toFloat() / total }, modifier = Modifier.fillMaxWidth(0.6f), color = Color(0xFF10A37F), trackColor = Color(0xFF3A3A3A))
+        if (seconds >= 25 && total == 0) Text("Still starting up. If this keeps happening, load a smaller model in Model Manager.", color = Color(0xFF777777), style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** Minimal inline markdown: **bold** and `code`. */
+private fun inlineMarkdown(text: String) = buildAnnotatedString {
+    var i = 0
+    while (i < text.length) {
+        if (text.startsWith("**", i)) {
+            val end = text.indexOf("**", i + 2)
+            if (end >= 0) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text.substring(i + 2, end)) }
+                i = end + 2
+                continue
+            }
+        } else if (text[i] == '`') {
+            val end = text.indexOf('`', i + 1)
+            if (end >= 0) {
+                withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0xFF3A3A3A))) { append(text.substring(i + 1, end)) }
+                i = end + 1
+                continue
+            }
+        }
+        append(text[i])
+        i++
     }
 }

@@ -59,7 +59,20 @@ import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
 
-private data class DeviceStats(val freeRamBytes: Long, val freeStorageBytes: Long)
+private data class DeviceStats(val freeRamBytes: Long, val freeStorageBytes: Long, val totalRamBytes: Long = 0L)
+
+private enum class Fit { GOOD, TIGHT, TOO_BIG }
+
+/** Rough RAM fit: model file + ~600 MB working memory versus the phone's total RAM. */
+private fun fitFor(item: ModelCatalogItem, totalRam: Long): Fit {
+    if (totalRam <= 0L) return Fit.TIGHT
+    val need = item.sizeBytes + 600_000_000L
+    return when {
+        need <= totalRam * 0.60 -> Fit.GOOD
+        need <= totalRam * 0.80 -> Fit.TIGHT
+        else -> Fit.TOO_BIG
+    }
+}
 
 @Composable
 private fun rememberDeviceStats(): DeviceStats {
@@ -71,7 +84,7 @@ private fun rememberDeviceStats(): DeviceStats {
             val memoryInfo = ActivityManager.MemoryInfo()
             activityManager.getMemoryInfo(memoryInfo)
             val storage = runCatching { StatFs(context.filesDir.absolutePath).availableBytes }.getOrDefault(0L)
-            stats = DeviceStats(memoryInfo.availMem, storage)
+            stats = DeviceStats(memoryInfo.availMem, storage, memoryInfo.totalMem)
             delay(2_500)
         }
     }
@@ -144,11 +157,25 @@ fun ModelManagerScreen(
         Spacer(Modifier.size(20.dp))
         Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
         Spacer(Modifier.size(18.dp))
+        val bestPick = ModelCatalog.all
+            .filter { it.chatCapable && fitFor(it, stats.totalRamBytes) == Fit.GOOD }
+            .maxByOrNull { it.quality }
+        val busy = state.downloadProgress != null || state.isModelLoading
+
         Text("Recommended GGUF models", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Text("Q4_K_M quantization · model files are downloaded only when you choose them", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Q4_K_M quantization · downloaded only when you choose them · interrupted downloads resume", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.size(10.dp))
         ModelCatalog.curated.filterNot { it.id in installedIds }.forEach { item ->
-            CatalogModelCard(item = item, busy = state.downloadProgress != null || state.isModelLoading, onDownload = { onDownload(item) })
+            CatalogModelCard(item, fitFor(item, stats.totalRamBytes), item.id == bestPick?.id, busy) { onDownload(item) }
+            Spacer(Modifier.size(9.dp))
+        }
+
+        Spacer(Modifier.size(14.dp))
+        Text("🇮🇳 Made in India", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Text("Indian-built models with a public GGUF file. Honest note: India's chat-ready models are mostly too big for phones, so Qwen / Llama above usually answer better.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.size(10.dp))
+        ModelCatalog.indian.filterNot { it.id in installedIds }.forEach { item ->
+            CatalogModelCard(item, fitFor(item, stats.totalRamBytes), item.id == bestPick?.id, busy) { onDownload(item) }
             Spacer(Modifier.size(9.dp))
         }
 
@@ -278,11 +305,23 @@ private fun InstalledModelCard(
 }
 
 @Composable
-private fun CatalogModelCard(item: ModelCatalogItem, busy: Boolean, onDownload: () -> Unit) {
+private fun CatalogModelCard(item: ModelCatalogItem, fit: Fit, best: Boolean, busy: Boolean, onDownload: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(item.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (item.maker.isNotBlank()) Text(item.maker, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (best) Chip("★ Best for your phone", MaterialTheme.colorScheme.primary)
+                if (item.origin == "India") Chip("🇮🇳 India", MaterialTheme.colorScheme.secondary)
+                if (!item.chatCapable) Chip("Not a chatbot", MaterialTheme.colorScheme.error)
+                when (fit) {
+                    Fit.GOOD -> Chip("Fits your phone", MaterialTheme.colorScheme.primary)
+                    Fit.TIGHT -> Chip("Tight on RAM", MaterialTheme.colorScheme.secondary)
+                    Fit.TOO_BIG -> Chip("Too big for this phone", MaterialTheme.colorScheme.error)
+                }
+            }
             Text(item.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${formatBytes(item.sizeBytes)} · ${item.ramRequirement}", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 OutlinedButton(onClick = onDownload, enabled = !busy) {
@@ -305,4 +344,11 @@ private fun formatBytes(bytes: Long): String {
         index++
     }
     return String.format(Locale.getDefault(), "%.1f %s", value, units[index])
+}
+
+@Composable
+private fun Chip(text: String, color: androidx.compose.ui.graphics.Color) {
+    Surface(color = color.copy(alpha = 0.16f), shape = MaterialTheme.shapes.large) {
+        Text(text, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, color = color)
+    }
 }

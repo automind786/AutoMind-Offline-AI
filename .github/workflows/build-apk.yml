@@ -7,8 +7,18 @@ on:
 
 jobs:
   build:
-    name: Build Android ARM64 APK
+    name: Build ${{ matrix.flavour }} APK
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # fast  = optimised for phones from ~2018 onwards (most phones)
+          # compat = slower, runs on very old ARM64 phones (e.g. Snapdragon 66x/Helio P)
+          - flavour: fast
+            gradle_args: ""
+          - flavour: compat
+            gradle_args: "-PcpuBaseline=true"
 
     steps:
       - name: Checkout project
@@ -38,12 +48,12 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build release APK (optimised, debug-signed so it installs)
+        run: gradle assembleRelease ${{ matrix.gradle_args }} --no-daemon --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AutoMind-Offline-AI-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: AutoMind-${{ matrix.flavour }}-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

@@ -19,11 +19,18 @@ android {
             abiFilters += listOf("arm64-v8a")
         }
 
+        // -PcpuBaseline=true builds the "compat" flavour for old phones (no NEON dot-product).
+        val cpuBaseline = project.hasProperty("cpuBaseline")
+        val armArch = if (cpuBaseline) "armv8-a" else "armv8.2-a+dotprod"
+        buildConfigField("boolean", "REQUIRES_DOTPROD", (!cpuBaseline).toString())
+
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-fexceptions", "-frtti")
                 arguments += listOf(
-                    "-DANDROID_STL=c++_shared", "-DCMAKE_C_FLAGS=-w", "-DCMAKE_CXX_FLAGS=-w", "-DLLAMA_FATAL_WARNINGS=OFF",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DAUTOMIND_ARM_ARCH=$armArch",
+                    "-DANDROID_STL=c++_shared", "-DLLAMA_FATAL_WARNINGS=OFF",
                     "-DANDROID_PLATFORM=android-26",
                     "-DGGML_NATIVE=OFF",
                     "-DGGML_OPENMP=OFF",
@@ -51,6 +58,8 @@ android {
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Installable without a Play Store key (signed with the debug key).
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

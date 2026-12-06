@@ -16,6 +16,15 @@ The workflow installs JDK 17, Android SDK 34, NDK r26b and CMake 3.22.1, clones 
 
 Run `gradle assembleDebug --no-daemon --stacktrace`. The ZIP intentionally does not vendor llama.cpp; GitHub Actions fetches the pinned upstream source.
 
+## v3 fixes (stuck on "Thinking...")
+
+- **Root cause:** Gradle debug builds compiled llama.cpp with `-O0`. Native engine is now always built `Release` (-O3) with NEON dot-product (`armv8.2-a+dotprod`).
+- CI now builds two optimised release APKs: `fast` (most phones) and `compat` (very old ARM64 phones without dotprod).
+- Uses the chat template stored inside each GGUF (Llama 3, Qwen, Gemma ...) instead of a hard-coded format.
+- Prompt is read in chunks with live progress, Stop works instantly, long chats are trimmed to fit the context, KV cache is reused between turns, model is warmed up at load time.
+- Model Manager: "Made in India" section (Airavata 7B, Sarvam-1 2B), RAM-fit badges, "Best for your phone" pick, resumable downloads, storage check, repetition penalty.
+- Hindi/emoji safe streaming (UTF-8 complete characters only), crash-proof JNI callbacks, thread-safe load/unload.
+
 ## Notes
 
 - Only `arm64-v8a` is packaged.
