@@ -107,16 +107,26 @@ Java_com_automind_offlineai_engine_NativeLlama_nativeGenerate(
         const char* r_str = env->GetStringUTFChars(r, nullptr);
         const char* c_str = env->GetStringUTFChars(c, nullptr);
 
-        prompt += "<|" + std::string(r_str) + "|>\n" + std::string(c_str) + "\n";
+        std::string role_s(r_str);
+        std::string content_s(c_str);
 
         env->ReleaseStringUTFChars(r, r_str);
         env->ReleaseStringUTFChars(c, c_str);
         env->DeleteLocalRef(r);
         env->DeleteLocalRef(c);
+
+        if (content_s.empty() && role_s == "assistant") {
+            continue;
+        }
+
+        prompt += "<|" + role_s + "|>\n" + content_s + "\n";
     }
     prompt += "<|assistant|>\n";
 
-    llama_kv_cache_clear(g_ctx);
+    // Reset KV cache before prompt evaluation
+    struct llama_context* context = g_ctx;
+    llama_kv_cache_clear(context);
+
     const struct llama_vocab* vocab = llama_model_get_vocab(g_model);
 
     std::vector<llama_token> tokens(prompt.length() + 128);
